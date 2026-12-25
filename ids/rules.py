@@ -26,6 +26,7 @@ class RuleEngine:
         icmp_flood_packets: int = 50,
         icmp_flood_window: float = 5.0,
         dns_tunnel_length: int = 50,
+        arp_window: float = 120.0,
         cooldown: float = 60.0,
     ) -> None:
         self.port_scan_ports = port_scan_ports
@@ -35,6 +36,7 @@ class RuleEngine:
         self.icmp_flood_packets = icmp_flood_packets
         self.icmp_flood_window = icmp_flood_window
         self.dns_tunnel_length = dns_tunnel_length
+        self.arp_window = arp_window
         self.cooldown = cooldown
 
         # (src, dst) -> deque[(timestamp, dst_port)]
@@ -43,6 +45,8 @@ class RuleEngine:
         self._syn_attempts: dict[tuple[str, str, int], deque] = defaultdict(deque)
         # src -> deque[timestamp]
         self._icmp: dict[str, deque] = defaultdict(deque)
+        # claimed IP -> deque[(timestamp, MAC)] seen in ARP replies
+        self._arp_bindings: dict[str, deque] = defaultdict(deque)
         # (rule, src, dst) -> last alert timestamp, to avoid alert spam
         self._last_alert: dict[tuple[str, str, str], float] = {}
 
@@ -70,6 +74,8 @@ class RuleEngine:
             alerts += self._check_icmp_flood(pkt, now)
         if pkt.protocol == "DNS" and pkt.dns_query:
             alerts += self._check_dns_tunnel(pkt, now)
+        if pkt.protocol == "ARP" and pkt.src_mac:
+            alerts += self._check_arp_spoofing(pkt, now)
         return alerts
 
     # -- rules -----------------------------------------------------------
@@ -174,5 +180,36 @@ class RuleEngine:
                 dst_ip=pkt.dst_ip,
                 timestamp=now,
                 evidence={"query": pkt.dns_query[:120], "label_length": longest},
+            )
+        ]
+
+    def _check_arp_spoofing(self, pkt: PacketEvent, now: float) -> list[Alert]:
+        # One IP should map to one MAC. If two different MACs claim the same
+        # IP inside a short window, someone is likely poisoning ARP caches
+        # to intercept traffic (classic man-in-the-middle setup). Legitimate
+        # causes exist (failover, VM migration), hence "possible".
+        dq = self._arp_bindings[pkt.src_ip]
+        dq.append((now, pkt.src_mac.lower()))
+        self._prune(dq, now, self.arp_window)
+        macs = {mac for _, mac in dq}
+        if len(macs) < 2:
+            return []
+        if self._cooling_down("arp-spoofing", pkt.src_ip, pkt.dst_ip, now):
+            return []
+        return [
+            Alert(
+                rule="arp-spoofing",
+                severity="critical",
+                title="Possible ARP spoofing",
+                detail=(
+                    f"{pkt.src_ip} was claimed by {len(macs)} different MAC "
+                    f"addresses ({', '.join(sorted(macs))}) within "
+                    f"{self.arp_window:.0f}s. One IP should map to one MAC — "
+                    f"this is the classic sign of ARP cache poisoning."
+                ),
+                src_ip=pkt.src_ip,
+                dst_ip=pkt.dst_ip,
+                timestamp=now,
+                evidence={"macs": sorted(macs), "window_s": self.arp_window},
             )
         ]

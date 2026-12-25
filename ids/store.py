@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from collections import Counter, deque
+from pathlib import Path
 
 from .events import Alert, PacketEvent
 
@@ -27,6 +29,18 @@ class Store:
     def add_alerts(self, alerts: list[Alert]) -> None:
         with self._lock:
             self.alerts.extend(alerts)
+
+    def export_alerts_json(self, path: str | Path) -> int:
+        """Write all stored alerts to a JSON file. Returns the count written.
+
+        The file is a plain list of alert objects (oldest first) so it can be
+        loaded by jq, a SIEM ingest script, or a report generator without
+        any custom parsing.
+        """
+        with self._lock:
+            alerts = [a.to_dict() for a in self.alerts]
+        Path(path).write_text(json.dumps(alerts, indent=2) + "\n", encoding="utf-8")
+        return len(alerts)
 
     def snapshot(self) -> dict:
         with self._lock:

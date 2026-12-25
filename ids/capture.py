@@ -59,6 +59,11 @@ def simulate(rate: float = 6.0, seed: int | None = None) -> Iterator[PacketEvent
             for _ in range(70):
                 yield PacketEvent(ATTACKER, "192.168.1.11", "ICMP",
                                   length=64, timestamp=time.time())
+        elif tick % 90 == 10:  # ARP spoofing: attacker claims the gateway IP
+            yield PacketEvent("192.168.1.1", "192.168.1.10", "ARP", length=42,
+                              src_mac="aa:bb:cc:00:00:01", timestamp=now)
+            yield PacketEvent("192.168.1.1", "192.168.1.10", "ARP", length=42,
+                              src_mac="de:ad:be:ef:00:66", timestamp=now)
         elif tick % 90 == 85:  # DNS tunnelling
             payload = "".join(rng.choices(string.ascii_lowercase + string.digits, k=60))
             yield PacketEvent("192.168.1.12", "8.8.8.8", "DNS",
@@ -70,8 +75,12 @@ def simulate(rate: float = 6.0, seed: int | None = None) -> Iterator[PacketEvent
 
 
 def _scapy_to_event(pkt) -> PacketEvent | None:
-    from scapy.all import DNS, ICMP, IP, TCP, UDP  # local import: optional dep
+    from scapy.all import ARP, DNS, ICMP, IP, TCP, UDP  # local import: optional dep
 
+    if ARP in pkt:
+        arp = pkt[ARP]
+        return PacketEvent(arp.psrc, arp.pdst, "ARP", length=len(pkt),
+                           src_mac=arp.hwsrc, timestamp=float(pkt.time))
     if IP not in pkt:
         return None
     ip = pkt[IP]

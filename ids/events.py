@@ -23,6 +23,7 @@ class PacketEvent:
     tcp_flags: str = ""  # e.g. "S", "SA", "A", "F", "R"
     length: int = 0
     dns_query: str | None = None
+    src_mac: str | None = None  # link-layer source, when known (ARP rule needs it)
     timestamp: float = field(default_factory=time.time)
 
     def to_dict(self) -> dict:
