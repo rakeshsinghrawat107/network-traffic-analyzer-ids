@@ -80,6 +80,60 @@ def test_alert_cooldown_prevents_spam():
     assert len(scans) == 1, scans
 
 
+def arp(ip, mac, t, dst="192.168.1.10"):
+    return PacketEvent(ip, dst, "ARP", length=42, src_mac=mac, timestamp=t)
+
+
+def test_arp_spoofing_detected():
+    engine = RuleEngine()
+    now = time.time()
+    alerts = engine.inspect(arp("192.168.1.1", "aa:bb:cc:00:00:01", now))
+    assert alerts == [], alerts  # first claim is normal
+    alerts = engine.inspect(arp("192.168.1.1", "de:ad:be:ef:00:66", now + 5))
+    assert any(a.rule == "arp-spoofing" and a.severity == "critical" for a in alerts), alerts
+    assert set(alerts[0].evidence["macs"]) == {"aa:bb:cc:00:00:01", "de:ad:be:ef:00:66"}
+
+
+def test_arp_same_mac_no_alert():
+    engine = RuleEngine()
+    now = time.time()
+    alerts = []
+    for i in range(5):  # gateway re-announcing itself is normal
+        alerts += engine.inspect(arp("192.168.1.1", "aa:bb:cc:00:00:01", now + i * 10))
+    assert alerts == [], alerts
+
+
+def test_arp_mac_change_after_window_no_alert():
+    engine = RuleEngine(arp_window=60.0)
+    now = time.time()
+    engine.inspect(arp("192.168.1.1", "aa:bb:cc:00:00:01", now))
+    # NIC replaced an hour later: outside the window, not spoofing
+    alerts = engine.inspect(arp("192.168.1.1", "de:ad:be:ef:00:66", now + 3600))
+    assert alerts == [], alerts
+
+
+def test_alert_export_json(tmp_path=None):
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from ids.events import Alert
+    from ids.store import Store
+
+    store = Store()
+    store.add_alerts([
+        Alert("port-scan", "high", "Possible port scan", "detail",
+              "203.0.113.66", "192.168.1.20", evidence={"ports": [22, 80]}),
+        Alert("arp-spoofing", "critical", "Possible ARP spoofing", "detail",
+              "192.168.1.1", "192.168.1.10", evidence={"macs": ["aa", "bb"]}),
+    ])
+    out = Path(tmp_path or tempfile.mkdtemp()) / "alerts.json"
+    assert store.export_alerts_json(out) == 2
+    data = json.loads(out.read_text())
+    assert [a["rule"] for a in data] == ["port-scan", "arp-spoofing"]
+    assert data[0]["evidence"]["ports"] == [22, 80]
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for test in tests:
