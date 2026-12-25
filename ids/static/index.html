@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network Traffic Analyzer — Rule-Based IDS</title>
+<style>
+  :root{
+    --bg:#0a1626; --panel:#0f2138; --panel2:#122a47; --line:#1d3a5c;
+    --text:#e8f1fb; --muted:#93aec9; --accent:#38bdf8;
+    --low:#7dd3fc; --medium:#facc15; --high:#fb923c; --critical:#f87171; --ok:#34d399;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Segoe UI",system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--text)}
+  header{display:flex;align-items:center;gap:16px;padding:18px 28px;border-bottom:1px solid var(--line);
+    background:linear-gradient(90deg,#0b1d33,#123b63)}
+  header .shield{width:42px;height:42px;border-radius:10px;background:rgba(56,189,248,.15);
+    display:flex;align-items:center;justify-content:center;font-size:22px}
+  header h1{margin:0;font-size:20px;letter-spacing:.02em}
+  header p{margin:2px 0 0;color:var(--muted);font-size:13px}
+  .badge{margin-left:auto;padding:6px 14px;border-radius:999px;font-size:12px;font-weight:600;
+    border:1px solid var(--line);background:var(--panel)}
+  .badge .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-right:7px;
+    animation:pulse 1.6s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+  main{padding:22px 28px;display:grid;gap:18px;max-width:1440px;margin:0 auto}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+  .card .label{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+  .card .value{font-size:30px;font-weight:700;margin-top:6px}
+  .card .sub{font-size:12px;color:var(--muted);margin-top:3px}
+  .grid{display:grid;grid-template-columns:2fr 1fr;gap:18px}
+  @media(max-width:960px){.grid{grid-template-columns:1fr}}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
+  .panel h2{margin:0 0 14px;font-size:14px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+  canvas{width:100%;height:150px;display:block}
+  .alert{border:1px solid var(--line);border-left:4px solid var(--low);border-radius:10px;
+    padding:12px 14px;margin-bottom:10px;background:var(--panel2)}
+  .alert.medium{border-left-color:var(--medium)} .alert.high{border-left-color:var(--high)}
+  .alert.critical{border-left-color:var(--critical)}
+  .alert .top{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .alert .title{font-weight:700}
+  .sev{font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;
+    padding:3px 8px;border-radius:999px;background:rgba(125,211,252,.15);color:var(--low)}
+  .sev.medium{background:rgba(250,204,21,.15);color:var(--medium)}
+  .sev.high{background:rgba(251,146,60,.15);color:var(--high)}
+  .sev.critical{background:rgba(248,113,113,.15);color:var(--critical)}
+  .alert .time{margin-left:auto;color:var(--muted);font-size:12px}
+  .alert .detail{color:#c7daf0;font-size:13px;margin-top:6px;line-height:1.5}
+  .alert .route{font-family:Consolas,monospace;font-size:12px;color:var(--accent);margin-top:6px}
+  .empty{color:var(--muted);font-size:14px;padding:18px 0;text-align:center}
+  .row{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px dashed var(--line);font-size:13px}
+  .row:last-child{border-bottom:none}
+  .row .k{font-family:Consolas,monospace;color:#c7daf0}
+  .row .v{font-weight:700}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th{text-align:left;color:var(--muted);font-weight:600;padding:6px 8px;border-bottom:1px solid var(--line)}
+  td{padding:6px 8px;border-bottom:1px solid rgba(29,58,92,.5);font-family:Consolas,monospace}
+  .proto{font-weight:700;color:var(--accent)}
+  footer{padding:6px 28px 26px;color:var(--muted);font-size:12.5px;max-width:1440px;margin:0 auto}
+</style>
+</head>
+<body>
+<header>
+  <div class="shield">&#128737;</div>
+  <div>
+    <h1>Network Traffic Analyzer</h1>
+    <p>Rule-based intrusion detection — port scans · brute force · ICMP floods · DNS tunnelling</p>
+  </div>
+  <div class="badge"><span class="dot"></span><span id="mode">LIVE</span></div>
+</header>
+
+<main>
+  <section class="cards">
+    <div class="card"><div class="label">Packets analysed</div><div class="value" id="cPackets">0</div><div class="sub" id="cBytes">0 bytes</div></div>
+    <div class="card"><div class="label">Packets / minute</div><div class="value" id="cPpm">0</div><div class="sub">rolling 60-second window</div></div>
+    <div class="card"><div class="label">Alerts raised</div><div class="value" id="cAlerts">0</div><div class="sub" id="cSev">no alerts yet</div></div>
+    <div class="card"><div class="label">Uptime</div><div class="value" id="cUptime">0s</div><div class="sub">since the engine started</div></div>
+  </section>
+
+  <section class="grid">
+    <div style="display:grid;gap:18px;align-content:start">
+      <div class="panel">
+        <h2>Traffic — packets per second (last 30s)</h2>
+        <canvas id="chart" width="900" height="150"></canvas>
+      </div>
+      <div class="panel">
+        <h2>Alerts</h2>
+        <div id="alerts"><div class="empty">No alerts yet — the rules are watching.</div></div>
+      </div>
+    </div>
+    <div style="display:grid;gap:18px;align-content:start">
+      <div class="panel"><h2>Top talkers</h2><div id="talkers"></div></div>
+      <div class="panel"><h2>Top destination ports</h2><div id="ports"></div></div>
+      <div class="panel"><h2>Protocols</h2><div id="protos"></div></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Recent packets</h2>
+    <table>
+      <thead><tr><th>Time</th><th>Protocol</th><th>Source</th><th>Destination</th><th>Flags</th><th>Bytes</th></tr></thead>
+      <tbody id="packets"></tbody>
+    </table>
+  </section>
+</main>
+
+<footer>
+  Every alert states what was counted, over what window, and the threshold crossed — so it can be verified by hand.
+  Built by Rakesh Singh Rawat · B.Tech Cybersecurity, Graphic Era Hill University.
+</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const fmtBytes = b => b < 1024 ? b + " B" : b < 1048576 ? (b/1024).toFixed(1) + " KB" : (b/1048576).toFixed(2) + " MB";
+const fmtTime = ts => new Date(ts * 1000).toLocaleTimeString();
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function rows(el, pairs){
+  $(el).innerHTML = pairs.length
+    ? pairs.map(([k,v]) => '<div class="row"><span class="k">' + esc(k) + '</span><span class="v">' + v + '</span></div>').join("")
+    : '<div class="empty">—</div>';
+}
+
+function drawChart(series){
+  const c = $("chart"), ctx = c.getContext("2d");
+  const W = c.width, H = c.height, max = Math.max(10, ...series);
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "rgba(147,174,201,.25)"; ctx.lineWidth = 1;
+  for (let i = 1; i < 4; i++){ ctx.beginPath(); ctx.moveTo(0, H*i/4); ctx.lineTo(W, H*i/4); ctx.stroke(); }
+  const step = W / (series.length - 1);
+  ctx.beginPath();
+  series.forEach((v, i) => { const x = i*step, y = H - (v/max)*(H-16) - 4; i ? ctx.lineTo(x,y) : ctx.moveTo(x,y); });
+  ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.lineTo(W, H); ctx.lineTo(0, H); ctx.closePath();
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, "rgba(56,189,248,.35)"); grad.addColorStop(1, "rgba(56,189,248,0)");
+  ctx.fillStyle = grad; ctx.fill();
+}
+
+async function refresh(){
+  try{
+    const d = await (await fetch("/api/stats")).json();
+    $("mode").textContent = d.mode;
+    $("cPackets").textContent = d.total_packets.toLocaleString();
+    $("cBytes").textContent = fmtBytes(d.total_bytes) + " observed";
+    $("cPpm").textContent = d.packets_last_minute.toLocaleString();
+    $("cAlerts").textContent = d.total_alerts.toLocaleString();
+    const sev = Object.entries(d.alerts_by_severity).map(([k,v]) => v + " " + k).join(" · ");
+    $("cSev").textContent = sev || "no alerts yet";
+    $("cUptime").textContent = d.uptime_s < 60 ? d.uptime_s + "s" : Math.floor(d.uptime_s/60) + "m " + (d.uptime_s%60) + "s";
+    drawChart(d.pps_series);
+    rows("talkers", d.top_talkers);
+    rows("ports", d.top_ports.map(([p,n]) => ["port " + p, n]));
+    rows("protos", Object.entries(d.protocols).sort((a,b) => b[1]-a[1]));
+    $("alerts").innerHTML = d.alerts.length ? d.alerts.map(a =>
+      '<div class="alert ' + esc(a.severity) + '">' +
+        '<div class="top"><span class="title">' + esc(a.title) + '</span>' +
+          '<span class="sev ' + esc(a.severity) + '">' + esc(a.severity) + '</span>' +
+          '<span class="time">' + fmtTime(a.timestamp) + '</span></div>' +
+        '<div class="detail">' + esc(a.detail) + '</div>' +
+        '<div class="route">' + esc(a.src_ip) + ' → ' + esc(a.dst_ip) + ' · rule: ' + esc(a.rule) + '</div>' +
+      '</div>').join("")
+      : '<div class="empty">No alerts yet — the rules are watching.</div>';
+    $("packets").innerHTML = d.recent_packets.map(p =>
+      '<tr><td>' + fmtTime(p.timestamp) + '</td><td class="proto">' + esc(p.protocol) + '</td>' +
+      '<td>' + esc(p.src_ip) + (p.src_port ? ":" + p.src_port : "") + '</td>' +
+      '<td>' + esc(p.dst_ip) + (p.dst_port ? ":" + p.dst_port : "") + '</td>' +
+      '<td>' + esc(p.tcp_flags || "—") + '</td><td>' + p.length + '</td></tr>').join("");
+  }catch(e){ /* server momentarily unreachable; next tick retries */ }
+}
+refresh();
+setInterval(refresh, 1500);
+</script>
+</body>
+</html>
