@@ -1,0 +1,1 @@
+scapy>=2.5  # only needed for --live capture and --pcap replay; demo mode is stdlib-only
